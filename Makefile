@@ -147,7 +147,7 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_test_hello\
-        $U/_test_pid\
+    $U/_test_pid\
 	$U/_test_partb\
 	$U/_test_partc\
 	$U/_testmlfq\
@@ -156,13 +156,10 @@ UPROGS=\
 	$U/_mixedtests\
 	$U/_longtest\
 	$U/_boosttest\
-	$U/_newtest\
-	$U/_ytest\
-	$U/_smixedtest\
-	$U/_PA2_1\
-	$U/_PA2_2\
-	$U/_PA2_3\
-	$U/_vmtest0\
+    $U/_vmtest0\
+    $U/_vmtest1\
+    $U/_vmtest2\
+    $U/_vmtest3\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

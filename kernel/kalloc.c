@@ -72,6 +72,8 @@ kfree(void *pa)
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
 
+  frame_free((uint64)pa);
+
   // Fill with junk to catch dangling refs.
   memset(pa, 1, PGSIZE);
 

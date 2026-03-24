@@ -505,8 +505,13 @@ evict_one_page(void)
     if(!frame_table[i].in_use || frame_table[i].ref_bit != 0)
       continue;
     if(frame_table[i].owner && frame_table[best].owner){
-      if(frame_table[i].owner->mlfq_level > frame_table[best].owner->mlfq_level)
-        best = i;
+      struct proc *oi = frame_table[i].owner;
+      struct proc *ob = frame_table[best].owner;
+      if(oi->state != ZOMBIE && oi->state != UNUSED &&
+         ob->state != ZOMBIE && ob->state != UNUSED){
+        if(oi->mlfq_level > ob->mlfq_level)
+          best = i;
+      }
     }
   }
   victim = best;
@@ -526,22 +531,26 @@ evict_one_page(void)
   swap_write(slot, (char*)pa);
 
   // --- Phase 4: Update the owner's page table ---
-  if(owner && owner->pagetable){
-    pte_t *pte = walk(owner->pagetable, va, 0);
-    if(pte && (*pte & PTE_V)){
-      // Encode swap slot into PTE: clear valid, store slot in upper bits.
-      *pte = ((uint64)slot << 12) | PTE_SWAP;
-      // Flush TLB so the stale mapping is gone immediately.
-      sfence_vma();
-    }
-  }
-
-  // --- Phase 5: Update stats and free the frame entry ---
   if(owner){
     acquire(&owner->lock);
-    owner->pages_evicted++;
-    owner->pages_swapped_out++;
-    owner->resident_pages--;
+    if(owner->state != UNUSED && owner->state != ZOMBIE && owner->pagetable != 0){
+      pte_t *pte = walk(owner->pagetable, va, 0);
+      if(pte && (*pte & PTE_V)){
+        *pte = ((uint64)slot << 12) | PTE_SWAP;
+        sfence_vma();
+      }
+    }
+    release(&owner->lock);
+  }
+
+  // --- Phase 5: Update stats ---
+  if(owner){
+    acquire(&owner->lock);
+    if(owner->state != UNUSED && owner->state != ZOMBIE){
+      owner->pages_evicted++;
+      owner->pages_swapped_out++;
+      owner->resident_pages--;
+    }
     release(&owner->lock);
   }
 
@@ -561,7 +570,8 @@ evict_one_page(void)
 // that was lazily allocated in sys_sbrk().
 // returns 0 if va is invalid or already mapped, or if
 // out of physical memory, and physical address if successful.
-uint64
+
+/*uint64
 vmfault(pagetable_t pagetable, uint64 va, int read)
 {
   uint64 mem;
@@ -570,25 +580,84 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   if (va >= p->sz)
     return 0;
   va = PGROUNDDOWN(va);
-  if(ismapped(pagetable, va)) {
+  if(ismapped(pagetable, va)){
     return 0;
   }
-  mem = (uint64) kalloc();
+
+  // Try normal allocation first
+  mem = (uint64)kalloc();
+
+  // If physical memory is exhausted, evict a page and reuse its frame
+  if(mem == 0){
+    mem = evict_one_page();
+    if(mem == 0)
+      return 0;  // swap full too — genuinely out of memory
+  }
+
+  memset((void*)mem, 0, PGSIZE);
+  if(mappages(p->pagetable, va, PGSIZE, mem, PTE_W|PTE_U|PTE_R) != 0){
+    kfree((void*)mem);
+    return 0;
+  }
+
+  frame_alloc(mem, va, p);
+  return mem;
+}*/
+
+uint64
+vmfault(pagetable_t pagetable, uint64 va, int read)
+{
+  uint64 mem;
+  struct proc *p = myproc();
+
+  if(va >= p->sz)
+    return 0;
+  va = PGROUNDDOWN(va);
+
+  // --- Check for swap fault ---
+  pte_t *pte = walk(pagetable, va, 0);
+  if(pte && !(*pte & PTE_V) && (*pte & PTE_SWAP)){
+    int slot = (int)(*pte >> 12);
+
+    if(frame_count >= NFRAMES)
+      mem = evict_one_page();
+    else
+      mem = (uint64)kalloc();
+
+    if(mem == 0)
+      return 0;
+
+    swap_read(slot, (char*)mem);
+    swap_free(slot);
+    *pte = PA2PTE(mem) | PTE_W | PTE_U | PTE_R | PTE_V;
+    sfence_vma();
+    frame_alloc(mem, va, p);
+    p->pages_swapped_in++;
+    p->resident_pages++;
+    return mem;
+  }
+
+  // --- Fresh fault ---
+  if(ismapped(pagetable, va))
+    return 0;
+
+  if(frame_count >= NFRAMES)
+    mem = evict_one_page();
+  else
+    mem = (uint64)kalloc();
+
   if(mem == 0)
     return 0;
-  memset((void *) mem, 0, PGSIZE);
-  if (mappages(p->pagetable, va, PGSIZE, mem, PTE_W|PTE_U|PTE_R) != 0) {
-    kfree((void *)mem);
+
+  memset((void*)mem, 0, PGSIZE);
+  if(mappages(p->pagetable, va, PGSIZE, mem, PTE_W|PTE_U|PTE_R) != 0){
+    kfree((void*)mem);
     return 0;
   }
-  if(!frame_alloc(mem, va, p)){
-    uint64 freed = evict_one_page();
-    if(freed == 0){
-      // swap full or no frames — nothing we can do
-    } else {
-      frame_alloc(mem, va, p);
-    }
-  }
+
+  frame_alloc(mem, va, p);
+  p->page_faults++;
+  p->resident_pages++;
   return mem;
 }
 
