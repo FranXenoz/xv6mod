@@ -6,6 +6,8 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "disksched.h"
+#include "disk.h"
 
 extern struct proc proc[];
 
@@ -218,4 +220,41 @@ sys_getvmstats(void)
     release(&p->lock);
   }
   return -1;
+}
+
+// PA4: Set disk scheduling policy (0=FCFS, 1=SSTF)
+uint64
+sys_setdisksched(void)
+{
+  int policy;
+  argint(0, &policy);
+  return disksched_set_policy(policy);
+}
+
+// PA4: Set RAID mode (0=RAID0, 1=RAID1, 2=RAID5)
+uint64
+sys_setraidmode(void)
+{
+  int mode;
+  argint(0, &mode);
+  return raid_set_mode(mode);
+}
+
+// PA4: Get disk statistics
+uint64
+sys_getdiskstats(void)
+{
+  uint64 addr;
+  argaddr(0, &addr);
+  struct diskstats ds;
+  ds.disk_reads    = dstats.disk_reads;
+  ds.disk_writes   = dstats.disk_writes;
+  ds.total_latency = dstats.total_latency;
+  ds.num_requests  = dstats.num_requests;
+  ds.avg_latency   = (dstats.num_requests > 0)
+                     ? dstats.total_latency / dstats.num_requests : 0;
+  struct proc *p = myproc();
+  if(copyout(p->pagetable, addr, (char*)&ds, sizeof(ds)) < 0)
+    return -1;
+  return 0;
 }

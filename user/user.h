@@ -73,3 +73,8 @@ int getlevel(void);
 int getmlfqinfo(int pid, struct mlfqinfo *info);
 // PA3
 int getvmstats(int, struct vmstats*);
+// PA4
+struct diskstats;
+int setdisksched(int policy);
+int setraidmode(int mode);
+int getdiskstats(struct diskstats*);

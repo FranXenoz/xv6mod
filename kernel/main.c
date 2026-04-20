@@ -18,6 +18,8 @@ main()
     printf("\n");
     kinit();         // physical page allocator
     swapinit(); //PA3 ADDITION!!
+    disksched_init(); // PA4: simulated disk layer
+    raid_init();      // PA4: RAID layer
     kvminit();       // create kernel page table
     kvminithart();   // turn on paging
     procinit();      // process table

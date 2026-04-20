@@ -201,8 +201,14 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
   for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
     if((pte = walk(pagetable, a, 0)) == 0) // leaf page table entry allocated?
       continue;   
-    if((*pte & PTE_V) == 0)  // has physical page been allocated?
+    if((*pte & PTE_V) == 0){
+      if(*pte & PTE_SWAP){
+        int slot = (int)(*pte >> 12);
+        swap_free(slot);
+        *pte = 0;
+      }
       continue;
+    }  // has physical page been allocated?
     if(do_free){
       uint64 pa = PTE2PA(*pte);
       kfree((void*)pa);
@@ -446,7 +452,7 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 }
 
 //PA3 Addition
-static int clock_hand = 0;
+//static int clock_hand = 0;
 
 // Select a victim frame using the Clock algorithm, scheduler-aware.
 // Evicts the page, writes it to swap, clears the PTE.
@@ -461,9 +467,64 @@ evict_one_page(void)
     return 0;
   }
 
+  // Phase 1+2 combined: prefer ref_bit=0 AND highest mlfq_level
+  int victim = -1;
+  int best_level = -1;
+
+  // First pass: find all naturally cold frames (ref_bit=0) without clearing anything
+  for(int i = 0; i < NFRAMES; i++){
+    if(!frame_table[i].in_use) continue;
+    if(frame_table[i].ref_bit == 0){
+      int lvl = frame_table[i].owner ? frame_table[i].owner->mlfq_level : 0;
+      if(lvl > best_level){
+        best_level = lvl;
+        victim = i;
+      }
+    }
+  }
+
+  // If no cold frames, do a clock sweep clearing ref_bits, then pick
+  /*if(victim == -1){
+    for(int iter = 0; iter < NFRAMES; iter++){
+      int i = clock_hand % NFRAMES;
+      clock_hand = (clock_hand + 1) % NFRAMES;
+      if(!frame_table[i].in_use) continue;
+      frame_table[i].ref_bit = 0;
+      if(victim == -1){
+        int lvl = frame_table[i].owner ? frame_table[i].owner->mlfq_level : 0;
+        if(lvl > best_level){
+          best_level = lvl;
+          victim = i;
+        }
+      }
+    }
+  }*/
+ // If no cold frames, sweep to clear ref_bits then pick best
+  if(victim == -1){
+    // Pass A: clear all ref_bits
+    for(int iter = 0; iter < NFRAMES; iter++){
+      if(frame_table[iter].in_use)
+        frame_table[iter].ref_bit = 0;
+    }
+    // Pass B: pick highest mlfq_level among all frames
+    for(int i = 0; i < NFRAMES; i++){
+      if(!frame_table[i].in_use) continue;
+      int lvl = frame_table[i].owner ? frame_table[i].owner->mlfq_level : 0;
+      if(lvl > best_level){
+        best_level = lvl;
+        victim = i;
+      }
+    }
+  }
+
+  if(victim == -1){
+    release(&frame_lock);
+    return 0;
+  }
+
   // --- Phase 1: Clock sweep to find ref_bit == 0 candidate ---
   // We do at most 2*NFRAMES iterations to guarantee termination.
-  int victim = -1;
+  /*int victim = -1;
   for(int iter = 0; iter < 2 * NFRAMES; iter++){
     int i = clock_hand % NFRAMES;
     clock_hand = (clock_hand + 1) % NFRAMES;
@@ -514,7 +575,7 @@ evict_one_page(void)
       }
     }
   }
-  victim = best;
+  victim = best;*/
 
   // Snapshot the victim's metadata before releasing anything.
   uint64      pa    = frame_table[victim].pa;

@@ -2,11 +2,13 @@
 #include "param.h"
 #include "riscv.h"
 #include "spinlock.h"
+#include "proc.h"
 #include "defs.h"
 
-#define NSWAPSLOTS 128
+#define NSWAPSLOTS 256
 
-static char        swap_space[NSWAPSLOTS][PGSIZE];
+// PA4: swap_space array removed — storage is now in sim_disk via RAID+disksched.
+// Only the bitmap remains for slot allocation.
 static int         swap_used[NSWAPSLOTS];
 static struct spinlock swap_lock;
 
@@ -44,24 +46,24 @@ swap_free(int slot)
   release(&swap_lock);
 }
 
-// Copy a physical page into a swap slot.
+// PA4: Copy a physical page into a swap slot via RAID → disksched.
 void
 swap_write(int slot, char *pa)
 {
   if(slot < 0 || slot >= NSWAPSLOTS)
     panic("swap_write: bad slot");
-  acquire(&swap_lock);
-  memmove(swap_space[slot], pa, PGSIZE);
-  release(&swap_lock);
+  struct proc *p = myproc();
+  int level = p ? p->mlfq_level : 3;  // lowest priority if no process context
+  raid_write(slot, pa, level);
 }
 
-// Copy a swap slot back into a physical page.
+// PA4: Copy a swap slot back into a physical page via RAID → disksched.
 void
 swap_read(int slot, char *pa)
 {
   if(slot < 0 || slot >= NSWAPSLOTS)
     panic("swap_read: bad slot");
-  acquire(&swap_lock);
-  memmove(pa, swap_space[slot], PGSIZE);
-  release(&swap_lock);
+  struct proc *p = myproc();
+  int level = p ? p->mlfq_level : 3;
+  raid_read(slot, pa, level);
 }

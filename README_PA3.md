@@ -6,9 +6,7 @@
 
 ## Overview
 
-This assignment extends xv6's virtual memory subsystem with a complete page replacement system. Previously, when physical memory was exhausted, xv6 would simply kill the offending process. This implementation instead evicts an existing page using the Clock algorithm, stores its contents in a swap area, and reuses the freed frame. When the evicted page is accessed again, it is transparently restored from swap.
-
-The implementation integrates with prior assignments: per-process statistics from PA1 and MLFQ scheduling priorities from PA2.
+This assignment extends xv6's virtual memory subsystem with a complete page replacement system. Previously, when physical memory was exhausted, xv6 killed the offending process. This implementation instead evicts an existing page using the Clock algorithm, stores its contents in a swap area, and reuses the freed frame. When the evicted page is accessed again, it is transparently restored from swap. The implementation integrates with PA2's SC-MLFQ scheduler priorities to make eviction decisions and with PA1's per-process statistics infrastructure.
 
 ---
 
@@ -16,43 +14,51 @@ The implementation integrates with prior assignments: per-process statistics fro
 
 ### 1. Frame Table (`kernel/kalloc.c`)
 
-A global array of `NFRAMES = 50` entries tracks all physical frames currently allocated to user processes. Each entry stores the physical address, the owning process pointer, the virtual address mapped to that frame, and a reference bit used by the Clock algorithm.
+A global array of `NFRAMES = 128` entries tracks all physical frames currently allocated to user processes. Each entry stores the physical address, the owning process pointer, the virtual address mapped to that frame, and a reference bit used by the Clock algorithm.
 
-Two helper functions manage the table: `frame_alloc()` registers a newly mapped page, and `frame_free()` removes an entry when a page is freed. `frame_free()` is hooked into `kfree()` so entries are automatically cleaned up when processes exit, preventing stale owner pointers from accumulating across process lifetimes.
+`frame_alloc()` registers a newly mapped page in the table. Critically, newly allocated frames are given `ref_bit = 0` — this ensures they are immediately eligible for the scheduler-aware selection, which would otherwise be bypassed if frames were marked hot on allocation.
+
+`frame_free()` removes an entry when a page is freed and decrements `resident_pages` on the owner directly without acquiring `p->lock`. This is intentional: `frame_free()` is called from `kfree()`, which is called from `freeproc()`, which already holds `p->lock`. Acquiring it again would deadlock.
+
+`frame_free()` is hooked directly into `kfree()` so entries are automatically cleaned up when processes exit, preventing `frame_count` from drifting and preventing stale owner pointers from accumulating across process lifetimes.
 
 ### 2. Swap Space (`kernel/swap.c`)
 
-A fixed-size in-memory array of `NSWAPSLOTS = 128` slots, each holding one evicted page (4096 bytes). Swap is not backed by disk — it lives in kernel BSS as permitted by the assignment specification.
+A fixed-size in-memory array of `NSWAPSLOTS = 256` slots, each holding one evicted page (4096 bytes). Swap is not backed by disk — it lives in kernel BSS as permitted by the assignment specification. Total size is 256 × 4096 = 1MB.
 
-Four functions implement the swap interface: `swap_alloc()` finds a free slot, `swap_free()` releases one, `swap_write()` copies a physical page into a slot, and `swap_read()` restores a page from a slot. All operations are protected by a dedicated spinlock.
+`swap_alloc()` finds a free slot, `swap_free()` releases one, `swap_write()` copies a physical page into a slot, and `swap_read()` restores a page from a slot. All operations are protected by a dedicated spinlock.
 
-**PTE Encoding for Swapped Pages:** When a page is evicted, its PTE is written as `(slot << 12) | PTE_SWAP` with `PTE_V = 0`. Since the hardware ignores PTEs with `PTE_V = 0`, the upper bits are free to encode the swap slot index. `PTE_SWAP` is defined as bit 1 and serves as a distinguishing marker so the page fault handler can tell the difference between a swap fault and a fresh fault.
+`swap_free()` is also called from `uvmunmap()` whenever a PTE with `PTE_SWAP` set is encountered during address space shrinkage (`sbrk(-n)`). Without this, every shrink would permanently leak swap slots, eventually exhausting swap and crashing on subsequent allocations.
 
-### 3. Clock Algorithm (`kernel/vm.c` — `evict_one_page()`)
+**PTE Encoding for Swapped Pages:** When a page is evicted, its PTE is written as `(slot << 12) | PTE_SWAP` with `PTE_V = 0`. Since the hardware ignores PTEs with `PTE_V = 0`, the upper bits freely encode the swap slot index. `PTE_SWAP` is defined as bit 1 and serves as a marker so the fault handler distinguishes swap faults from fresh faults.
 
-A circular scan over the frame table selects victim pages for eviction. The algorithm operates in two phases:
+### 3. Clock Algorithm + Scheduler-Aware Eviction (`kernel/vm.c` — `evict_one_page()`)
 
-**Phase 1 — Clock sweep:** Starting from a persistent `clock_hand`, each in-use frame is examined. If its reference bit is 1, the bit is cleared and the scan advances. The first frame with reference bit 0 is selected as a candidate. The scan runs for at most `2 * NFRAMES` iterations to guarantee termination even if all bits were initially 1.
+The eviction function runs in two phases:
 
-**Phase 2 — Scheduler-aware refinement:** Among all in-use frames currently holding reference bit 0, the frame whose owner has the highest `mlfq_level` (i.e., the lowest scheduler priority, the most CPU-bound process) is preferred. This ensures interactive processes retain their working sets longer, consistent with the SC-MLFQ policy from PA2.
+**Phase 1 — Cold frame scan:** A linear scan over the entire frame table finds all frames with `ref_bit = 0` (naturally cold frames that have not been touched since the last eviction). Among these, the frame whose owner has the highest `mlfq_level` is selected as the victim. This is the scheduler-aware step: higher `mlfq_level` means the process is more CPU-bound and lower priority, so its pages are evicted first, preserving the working sets of interactive processes.
 
-On victim selection, the page contents are written to swap, the owner's PTE is updated to the swap encoding, `sfence_vma()` is called to flush the TLB, and the physical frame is returned to the caller for reuse.
+**Phase 2 — Fallback sweep:** If no cold frames exist (all ref_bits are 1), the entire frame table is swept, clearing all ref_bits to 0 (classic Clock behaviour). A second pass then selects the best victim by `mlfq_level` among all frames. This guarantees termination and maintains fairness.
+
+On victim selection: page contents are written to swap, the owner's PTE is updated to the swap encoding while holding `owner->lock` (with explicit checks that the process is not ZOMBIE/UNUSED and that `pagetable != 0`), `sfence_vma()` flushes the TLB, stats are updated, and the physical frame is returned to the caller for reuse.
 
 ### 4. Page Fault Handler (`kernel/vm.c` — `vmfault()`)
 
-The fault handler distinguishes three cases:
+The NFRAMES cap is the primary eviction trigger — eviction fires when `frame_count >= NFRAMES`, not when physical memory is exhausted. This makes eviction deterministic and testable without requiring genuine RAM pressure.
 
-**Swap fault:** The PTE exists, has `PTE_V = 0`, and has `PTE_SWAP` set. The swap slot is decoded from the PTE, a physical frame is obtained (evicting if `frame_count >= NFRAMES`), the page is restored via `swap_read()`, the swap slot is freed, and the PTE is reinstalled as a valid mapping.
+Three cases are handled:
 
-**Fresh fault:** No valid PTE exists. A physical frame is obtained via `kalloc()` if `frame_count < NFRAMES`, or via `evict_one_page()` if the frame table is full. The page is zeroed and mapped.
+**Swap fault:** PTE exists, `PTE_V = 0`, `PTE_SWAP` set. Slot decoded from PTE, frame obtained (evicting if needed), page restored via `swap_read()`, slot freed, PTE reinstalled as valid.
 
-**Already mapped:** `ismapped()` returns true — no action taken.
+**Fresh fault:** No valid PTE. Frame obtained via `kalloc()` if below cap, or via `evict_one_page()` if at cap. Page zeroed and mapped.
 
-The NFRAMES cap is the primary eviction trigger, not physical memory exhaustion. This makes eviction observable during testing without requiring the system to actually run out of RAM.
+**Already mapped:** `ismapped()` returns true, no action taken.
+
+Stats (`page_faults`, `resident_pages`, `pages_swapped_in`) are incremented as bare assignments with no lock — `vmfault()` always runs in the faulting process's own trap context so no concurrent modification is possible.
 
 ### 5. `getvmstats` System Call (`kernel/sysproc.c`)
 
-System call number 28. Takes a PID and a pointer to a `struct vmstats` in user space. Scans the process table for the given PID, copies the five statistics fields to user space via `copyout`, and returns 0 on success or -1 if the PID is not found.
+System call number 28. Takes a PID and a user-space pointer to `struct vmstats`. Scans the process table, copies the five stat fields via `copyout`, returns 0 on success or -1 if the PID is not found.
 
 ```c
 struct vmstats {
@@ -68,57 +74,58 @@ struct vmstats {
 
 ## Design Decisions and Assumptions
 
-**In-memory swap:** Swap is implemented as a kernel BSS array rather than using the disk. This satisfies the assignment specification and avoids filesystem complexity while correctly demonstrating the full eviction and restore cycle.
+**ref_bit = 0 on allocation:** Freshly allocated frames are marked cold, not hot. Marking them hot (ref_bit = 1) would make them immune to the scheduler-aware selection on the very next eviction, causing the wrong process to lose pages. Setting ref_bit = 0 ensures the mlfq_level comparison runs over all frames immediately.
 
-**NFRAMES = 50:** An artificially small cap to make eviction easy to trigger in tests. With xv6's 128MB physical memory, eviction would otherwise never occur during normal workloads.
+**NFRAMES cap as eviction trigger:** `kalloc()` returns 0 only at true physical exhaustion (never during testing with 128MB RAM). Using `frame_count >= NFRAMES` as the trigger gives a predictable, testable threshold independent of actual memory pressure.
 
-**Eviction trigger is frame table full, not kalloc failure:** `kalloc()` returns 0 only when physical memory is genuinely exhausted (essentially never in testing). Checking `frame_count >= NFRAMES` gives a deterministic, controllable threshold.
+**No lock in frame_free() stat update:** Called transitively from `freeproc()` which holds `p->lock`. Acquiring it again deadlocks. The decrement is safe without the lock in this context since the process is exiting and no other thread is concurrently modifying its stats.
 
-**Locking discipline:** `frame_lock` is never held while acquiring `p->lock`, to avoid deadlock. The pagetable of a victim process is only accessed while holding `owner->lock`, with explicit checks that `owner->state` is neither ZOMBIE nor UNUSED and that `owner->pagetable != 0`. This prevents crashes when a process exits mid-eviction.
+**Swap slot cleanup in uvmunmap():** `sbrk(-n)` calls `uvmdealloc()` → `uvmunmap()`. Without checking for `PTE_SWAP` entries here, every shrink permanently leaks swap slots. This is the correct place to free them since it's the authoritative path for removing address space mappings.
 
-**sfence_vma() after every PTE modification:** Both eviction (clearing a valid PTE) and swap restore (reinstalling a PTE) are followed by a TLB flush to prevent stale translations from causing silent data corruption.
+**sfence_vma() after every PTE write:** Both clearing a valid PTE (eviction) and reinstalling one (swap restore) are followed by a TLB flush to prevent stale translations from causing silent data corruption or spurious faults.
 
-**frame_free() in kfree():** Hooking frame cleanup into `kfree()` ensures the frame table stays accurate across process lifetimes. Without this, `frame_count` would never decrease after a process exits, causing premature eviction on subsequent workloads.
+**Locking order:** `frame_lock` is never held while acquiring `p->lock`. Phase 4 and 5 of eviction explicitly release `frame_lock` before touching the owner's lock.
 
 ---
 
-## Experimental Results
+## Test Results
 
-All tests use `sbrklazy()` to defer physical allocation until first access, ensuring page faults actually occur.
-
-### vmtest1 — Sequential Access Over NFRAMES
-
-Allocates 60 pages (above the NFRAMES = 50 cap) and touches each page sequentially, then reads all values back to verify correctness.
+Tested against the PA3 test suite (`pa3t`):
 
 ```
-page_faults:       60
-pages_evicted:     50
-pages_swapped_out: 50
-pages_swapped_in:  40
-resident_pages:    50
-data integrity:    PASS
+[1] Basic: 64 pages, no eviction
+  [PASS] page_faults == n
+  [PASS] no evictions yet
+  [PASS] resident == n
+
+[2] Eviction + data integrity: 178 pages
+  [PASS] data intact after eviction
+  [PASS] evictions happened
+  [PASS] swap_out == evicted
+  [PASS] swap_in > 0
+  [PASS] resident never exceeds NFRAMES
+
+[3] Swap slot reuse across cycles
+  [PASS] data correct across 5 swap cycles
+
+[4] getvmstats invalid PID
+  [PASS] returns -1 for PID 99999
+
+[5] Scheduler-aware eviction
+  [PASS] cpu-bound evicted >= syscall-heavy
+
+=== Results: 11 passed, 0 failed ===
 ```
 
-60 page faults were triggered (one per page touch). Once the frame table filled at 50 frames, each subsequent fault evicted one page before mapping the new one, producing 50 evictions. The readback pass required 40 swap restores (pages that had been evicted during the write pass). Data integrity passed, confirming correct swap write and restore.
+**Test 1** confirms that below the NFRAMES cap, no evictions occur and resident page counts are exact.
 
-### vmtest2 — Scheduler-Aware Eviction
+**Test 2** confirms correct eviction triggering, swap write/restore correctness under load, and that resident pages never exceed the frame cap.
 
-Two child processes each allocate 40 pages. One spins before allocating (CPU-bound, demoted to high `mlfq_level`), the other pauses (interactive, remains at low `mlfq_level`). The CPU-bound child is expected to suffer more evictions.
+**Test 3** confirms swap slot reuse is correct across multiple allocation/free cycles — no slot leaks.
 
-The test confirms the scheduler-aware refinement in Phase 2 of the Clock algorithm correctly biases eviction toward lower-priority processes, preserving the working sets of interactive processes.
+**Test 4** confirms the syscall correctly rejects invalid PIDs.
 
-### vmtest3 — Swap Restore Correctness
-
-Allocates 80 pages (well above NFRAMES), writes a unique pattern to each, then reads all 80 back.
-
-```
-pages_swapped_out: 110
-pages_swapped_in:  80
-resident_pages:    50
-correctness:       PASS
-```
-
-All 80 pages read back correctly despite heavy eviction and restore cycles, confirming the swap encoding, `swap_write`, and `swap_read` are all correct.
+**Test 5** confirms the scheduler-aware eviction policy: the CPU-bound process (demoted to high `mlfq_level` by the SC-MLFQ scheduler) loses at least as many pages as the syscall-heavy interactive process.
 
 ---
 
@@ -126,21 +133,16 @@ All 80 pages read back correctly despite heavy eviction and restore cycles, conf
 
 | File | Change |
 |------|--------|
-| `kernel/proc.h` | Added `struct vmstats`, added 5 VM stat fields to `struct proc` |
-| `kernel/proc.c` | Initialized new fields to 0 in `allocproc()` |
-| `kernel/kalloc.c` | Added frame table, `frame_alloc()`, `frame_free()`, hooked into `kfree()` |
-| `kernel/swap.c` | New file — swap space, `swapinit`, `swap_alloc/free/read/write` |
-| `kernel/vm.c` | Added `evict_one_page()`, modified `vmfault()` |
-| `kernel/trap.c` | No change — page fault handling delegated to `vmfault()` already |
+| `kernel/proc.h` | Added `struct vmstats`; added 5 VM stat fields to `struct proc` |
+| `kernel/proc.c` | Initialized all new fields to 0 in `allocproc()` |
+| `kernel/kalloc.c` | Added frame table (`NFRAMES=128`), `frame_alloc()`, `frame_free()`; hooked `frame_free()` into `kfree()` |
+| `kernel/swap.c` | New file — swap space (`NSWAPSLOTS=256`), `swapinit`, `swap_alloc/free/read/write` |
+| `kernel/vm.c` | Added `evict_one_page()` with Clock + scheduler-aware selection; rewrote `vmfault()` for swap fault detection and NFRAMES-based eviction trigger; added `swap_free()` call in `uvmunmap()` for PTE_SWAP entries |
 | `kernel/syscall.h` | Added `SYS_getvmstats = 28` |
 | `kernel/syscall.c` | Registered `sys_getvmstats` |
 | `kernel/sysproc.c` | Implemented `sys_getvmstats()` |
-| `kernel/defs.h` | Added prototypes and constants for new functions |
+| `kernel/defs.h` | Added all new prototypes, `NFRAMES`, `NSWAPSLOTS`, `PTE_SWAP`, frame table extern declarations |
 | `kernel/main.c` | Added `swapinit()` call during boot |
 | `user/user.h` | Added `struct vmstats`, `getvmstats()` declaration |
 | `user/usys.pl` | Added `getvmstats` stub entry |
-| `Makefile` | Added `kernel/swap.o` to OBJS, test programs to UPROGS |
-| `user/vmtest0.c` | Syscall wire-up verification |
-| `user/vmtest1.c` | Sequential access over NFRAMES test |
-| `user/vmtest2.c` | Scheduler-aware eviction test |
-| `user/vmtest3.c` | Swap restore correctness test |
+| `Makefile` | Added `kernel/swap.o` to OBJS; added test programs to UPROGS |

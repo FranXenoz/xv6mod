@@ -29,7 +29,9 @@ OBJS = \
   $K/sysfile.o \
   $K/kernelvec.o \
   $K/plic.o \
-  $K/virtio_disk.o
+  $K/virtio_disk.o \
+  $K/disksched.o \
+  $K/raid.o
 
 # riscv64-unknown-elf- or riscv64-linux-gnu-
 # perhaps in /opt/riscv/bin
@@ -160,6 +162,10 @@ UPROGS=\
     $U/_vmtest1\
     $U/_vmtest2\
     $U/_vmtest3\
+	$U/_pa3t\
+	$U/_pa4_test_raid\
+	$U/_pa4_test_raid5\
+	$U/_pa4_test_priority\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

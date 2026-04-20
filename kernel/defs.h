@@ -10,8 +10,8 @@ struct stat;
 struct superblock;
 
 // frame table (kalloc.c)
-#define NFRAMES 50
-#define NSWAPSLOTS 128 //PA3 Addition
+#define NFRAMES 128
+#define NSWAPSLOTS 256 //PA3 Addition
 //PA3 Addition
 #define PTE_SWAP (1L << 1)   // bit 1 set = this is a swap entry, not a fresh fault
                               // (PTE_W reused as a marker since PTE_V=0 means HW ignores it)
@@ -91,6 +91,17 @@ int             swap_alloc(void);
 void            swap_free(int);
 void            swap_write(int, char*);
 void            swap_read(int, char*);
+
+// disksched.c (PA4)
+void            disksched_init(void);
+void            disksched_submit(int, int, int, char*, int);
+int             disksched_set_policy(int);
+
+// raid.c (PA4)
+void            raid_init(void);
+void            raid_write(int, char*, int);
+void            raid_read(int, char*, int);
+int             raid_set_mode(int);
 
 // log.c
 void            initlog(int, struct superblock*);

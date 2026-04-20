@@ -28,4 +28,8 @@
 #define SYS_getchildsyscount 27
 #define SYS_getlevel    28
 #define SYS_getmlfqinfo 29
-#define SYS_getvmstats 28
+#define SYS_getvmstats  30
+// PA4 additions
+#define SYS_setdisksched  31
+#define SYS_setraidmode   32
+#define SYS_getdiskstats  33

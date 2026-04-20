@@ -51,3 +51,7 @@ entry("getchildsyscount");
 entry("getlevel");
 entry("getmlfqinfo");
 entry("getvmstats");
+# PA4
+entry("setdisksched");
+entry("setraidmode");
+entry("getdiskstats");

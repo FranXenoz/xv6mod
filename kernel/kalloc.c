@@ -13,7 +13,7 @@
 #include "spinlock.h"
 #include "proc.h"
 
-#define NFRAMES 50
+#define NFRAMES 128
 
 struct frame_entry {
   int      in_use;
@@ -121,7 +121,7 @@ frame_alloc(uint64 pa, uint64 va, struct proc *owner)
       frame_table[i].pa      = pa;
       frame_table[i].va      = va;
       frame_table[i].owner   = owner;
-      frame_table[i].ref_bit = 1;  // freshly allocated = recently used
+      frame_table[i].ref_bit = 0;  // freshly allocated = recently used
       frame_count++;
       release(&frame_lock);
       return 1;
@@ -133,12 +133,14 @@ frame_alloc(uint64 pa, uint64 va, struct proc *owner)
 
 // Remove a frame table entry by physical address.
 // Called when a page is freed (freeproc, uvmunmap paths).
-void
+
+/*void
 frame_free(uint64 pa)
 {
   acquire(&frame_lock);
   for(int i = 0; i < NFRAMES; i++){
     if(frame_table[i].in_use && frame_table[i].pa == pa){
+      struct proc *owner = frame_table[i].owner;
       frame_table[i].in_use  = 0;
       frame_table[i].owner   = 0;
       frame_table[i].va      = 0;
@@ -146,9 +148,38 @@ frame_free(uint64 pa)
       frame_table[i].pa      = 0;
       frame_count--;
       release(&frame_lock);
+      // Decrement resident_pages of owner
+      if(owner){
+        acquire(&owner->lock);
+        if(owner->state != UNUSED && owner->state != ZOMBIE)
+          owner->resident_pages--;
+        release(&owner->lock);
+      }
       return;
     }
   }
   release(&frame_lock);
-  // not found is OK — kernel pages aren't tracked here
+}*/
+
+void
+frame_free(uint64 pa)
+{
+  acquire(&frame_lock);
+  for(int i = 0; i < NFRAMES; i++){
+    if(frame_table[i].in_use && frame_table[i].pa == pa){
+      struct proc *owner = frame_table[i].owner;
+      frame_table[i].in_use  = 0;
+      frame_table[i].owner   = 0;
+      frame_table[i].va      = 0;
+      frame_table[i].ref_bit = 0;
+      frame_table[i].pa      = 0;
+      frame_count--;
+      release(&frame_lock);
+      // No lock here — called from kfork/freeproc which may already hold p->lock
+      if(owner && owner->state != UNUSED && owner->state != ZOMBIE)
+        owner->resident_pages--;
+      return;
+    }
+  }
+  release(&frame_lock);
 }
