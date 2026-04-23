@@ -138,6 +138,9 @@ found:
   p->pages_swapped_in = 0;
   p->pages_swapped_out = 0;
   p->resident_pages = 0;
+  p->disk_reads = 0;
+  p->disk_writes = 0;
+  p->avg_disk_latency = 0;
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
     freeproc(p);

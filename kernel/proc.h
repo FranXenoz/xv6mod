@@ -87,6 +87,9 @@ struct vmstats {
   int pages_swapped_in;
   int pages_swapped_out;
   int resident_pages;
+  int disk_reads;
+  int disk_writes;
+  int avg_disk_latency;
 };
 
 // Per-process state
@@ -114,6 +117,10 @@ struct proc {
   int pages_swapped_in;
   int pages_swapped_out;
   int resident_pages;
+  //PA4: per-process disk statistics
+  int disk_reads;
+  int disk_writes;
+  int avg_disk_latency;
   // these are private to the process, so p->lock need not be held.
   uint64 kstack;               // Virtual address of kernel stack
   uint64 sz;                   // Size of process memory (bytes)

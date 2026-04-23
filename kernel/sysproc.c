@@ -212,6 +212,9 @@ sys_getvmstats(void)
       stats.pages_swapped_in  = p->pages_swapped_in;
       stats.pages_swapped_out = p->pages_swapped_out;
       stats.resident_pages = p->resident_pages;
+      stats.disk_reads = p->disk_reads;
+      stats.disk_writes = p->disk_writes;
+      stats.avg_disk_latency = p->avg_disk_latency;
       release(&p->lock);
       if(copyout(myproc()->pagetable, addr, (char*)&stats, sizeof(stats)) < 0)
         return -1;
@@ -257,4 +260,37 @@ sys_getdiskstats(void)
   if(copyout(p->pagetable, addr, (char*)&ds, sizeof(ds)) < 0)
     return -1;
   return 0;
+}
+
+// PA4: setraid — mirrors friend's interface (modes 0, 1, 5)
+uint64
+sys_setraid(void)
+{
+  int policy;
+  argint(0, &policy);
+  // friend uses 0=RAID0, 1=RAID1, 5=RAID5
+  // map to your internal modes 0=RAID0, 1=RAID1, 2=RAID5
+  int mode;
+  if(policy == 0)      mode = 0;
+  else if(policy == 1) mode = 1;
+  else if(policy == 5) mode = 2;
+  else return -1;
+  return raid_set_mode(mode);
+}
+
+// PA4: faildisk — simulate disk failure for RAID5 reconstruction testing
+// disk=-1 restores all disks, disk=0..3 fails that disk
+uint64
+sys_faildisk(void)
+{
+  int disk;
+  argint(0, &disk);
+  if(disk < -1 || disk > 3)
+    return -1;
+  // use the special hack in raid_set_mode: mode=100+disk_id fails that disk
+  // mode=99 restores
+  if(disk == -1)
+    return raid_set_mode(99);
+  else
+    return raid_set_mode(100 + disk);
 }

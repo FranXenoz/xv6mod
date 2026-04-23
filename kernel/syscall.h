@@ -33,3 +33,5 @@
 #define SYS_setdisksched  31
 #define SYS_setraidmode   32
 #define SYS_getdiskstats  33
+#define SYS_setraid       34
+#define SYS_faildisk      35

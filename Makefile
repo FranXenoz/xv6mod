@@ -163,9 +163,11 @@ UPROGS=\
     $U/_vmtest2\
     $U/_vmtest3\
 	$U/_pa3t\
-	$U/_pa4_test_raid\
-	$U/_pa4_test_raid5\
-	$U/_pa4_test_priority\
+	$U/_pa4raid\
+	$U/_pa4raid5\
+	$U/_pa4prior\
+	$U/_pa4sched\
+	$U/_pa4t\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

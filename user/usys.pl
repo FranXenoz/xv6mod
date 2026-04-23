@@ -55,3 +55,5 @@ entry("getvmstats");
 entry("setdisksched");
 entry("setraidmode");
 entry("getdiskstats");
+entry("setraid");
+entry("faildisk");

@@ -114,6 +114,8 @@ extern uint64 sys_getvmstats(void);
 extern uint64 sys_setdisksched(void);
 extern uint64 sys_setraidmode(void);
 extern uint64 sys_getdiskstats(void);
+extern uint64 sys_setraid(void);
+extern uint64 sys_faildisk(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -152,6 +154,8 @@ static uint64 (*syscalls[])(void) = {
 [SYS_setdisksched] sys_setdisksched,
 [SYS_setraidmode]  sys_setraidmode,
 [SYS_getdiskstats] sys_getdiskstats,
+[SYS_setraid]    sys_setraid,
+[SYS_faildisk]   sys_faildisk,
 };
 
 void

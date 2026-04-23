@@ -4,6 +4,8 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+//PA4
+#include "disksched.h"
 
 #define NSWAPSLOTS 256
 
@@ -46,18 +48,27 @@ swap_free(int slot)
   release(&swap_lock);
 }
 
-// PA4: Copy a physical page into a swap slot via RAID → disksched.
 void
 swap_write(int slot, char *pa)
 {
   if(slot < 0 || slot >= NSWAPSLOTS)
     panic("swap_write: bad slot");
   struct proc *p = myproc();
-  int level = p ? p->mlfq_level : 3;  // lowest priority if no process context
+  int level = p ? p->mlfq_level : 3;
+  int req_before = dstats.num_requests;
+
   raid_write(slot, pa, level);
+
+  if(p){
+    int req_delta = dstats.num_requests - req_before;
+    if(req_delta > 0){
+      p->disk_writes += req_delta;
+      p->avg_disk_latency = (dstats.num_requests > 0)
+        ? (int)(dstats.total_latency / dstats.num_requests) : 0;
+    }
+  }
 }
 
-// PA4: Copy a swap slot back into a physical page via RAID → disksched.
 void
 swap_read(int slot, char *pa)
 {
@@ -65,5 +76,16 @@ swap_read(int slot, char *pa)
     panic("swap_read: bad slot");
   struct proc *p = myproc();
   int level = p ? p->mlfq_level : 3;
+  int req_before = dstats.num_requests;
+
   raid_read(slot, pa, level);
+
+  if(p){
+    int req_delta = dstats.num_requests - req_before;
+    if(req_delta > 0){
+      p->disk_reads += req_delta;
+      p->avg_disk_latency = (dstats.num_requests > 0)
+        ? (int)(dstats.total_latency / dstats.num_requests) : 0;
+    }
+  }
 }
