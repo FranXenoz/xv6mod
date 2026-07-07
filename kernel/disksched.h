@@ -27,8 +27,8 @@ extern int  disk_sched_policy;                        // FCFS or SSTF
 
 // Disk statistics
 struct disk_stats {
-    int    disk_reads;
-    int    disk_writes;
+    int    reads;
+    int    writes;
     uint64 total_latency;
     int    num_requests;
 };

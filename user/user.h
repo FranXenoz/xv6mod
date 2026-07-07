@@ -8,8 +8,8 @@ struct vmstats {
   int pages_swapped_in;
   int pages_swapped_out;
   int resident_pages;
-  int disk_reads;
-  int disk_writes;
+  int reads;
+  int writes;
   int avg_disk_latency;
 };
 
@@ -80,6 +80,6 @@ int getvmstats(int, struct vmstats*);
 struct diskstats;
 int setdisksched(int policy);
 int setraidmode(int mode);
-int getdiskstats(struct diskstats*);
+int getdiskstats(int, struct diskstats*);
 int setraid(int policy);
 int faildisk(int disk);

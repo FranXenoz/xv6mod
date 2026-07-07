@@ -62,7 +62,7 @@ swap_write(int slot, char *pa)
   if(p){
     int req_delta = dstats.num_requests - req_before;
     if(req_delta > 0){
-      p->disk_writes += req_delta;
+      p->writes += req_delta;
       p->avg_disk_latency = (dstats.num_requests > 0)
         ? (int)(dstats.total_latency / dstats.num_requests) : 0;
     }
@@ -83,7 +83,7 @@ swap_read(int slot, char *pa)
   if(p){
     int req_delta = dstats.num_requests - req_before;
     if(req_delta > 0){
-      p->disk_reads += req_delta;
+      p->reads += req_delta;
       p->avg_disk_latency = (dstats.num_requests > 0)
         ? (int)(dstats.total_latency / dstats.num_requests) : 0;
     }

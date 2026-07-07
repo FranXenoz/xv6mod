@@ -79,10 +79,10 @@ dispatch_one(void)
   // Execute the I/O
   if(req->is_write) {
     memmove(sim_disk[req->disk_id][req->block_id], req->buf, PGSIZE);
-    dstats.disk_writes++;
+    dstats.writes++;
   } else {
     memmove(req->buf, sim_disk[req->disk_id][req->block_id], PGSIZE);
-    dstats.disk_reads++;
+    dstats.reads++;
   }
 
   // Update statistics

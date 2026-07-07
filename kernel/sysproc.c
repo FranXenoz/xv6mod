@@ -212,8 +212,8 @@ sys_getvmstats(void)
       stats.pages_swapped_in  = p->pages_swapped_in;
       stats.pages_swapped_out = p->pages_swapped_out;
       stats.resident_pages = p->resident_pages;
-      stats.disk_reads = p->disk_reads;
-      stats.disk_writes = p->disk_writes;
+      stats.reads = p->reads;
+      stats.writes = p->writes;
       stats.avg_disk_latency = p->avg_disk_latency;
       release(&p->lock);
       if(copyout(myproc()->pagetable, addr, (char*)&stats, sizeof(stats)) < 0)
@@ -244,14 +244,14 @@ sys_setraidmode(void)
 }
 
 // PA4: Get disk statistics
-uint64
+/*uint64
 sys_getdiskstats(void)
 {
   uint64 addr;
   argaddr(0, &addr);
   struct diskstats ds;
-  ds.disk_reads    = dstats.disk_reads;
-  ds.disk_writes   = dstats.disk_writes;
+  ds.reads    = dstats.reads;
+  ds.writes   = dstats.writes;
   ds.total_latency = dstats.total_latency;
   ds.num_requests  = dstats.num_requests;
   ds.avg_latency   = (dstats.num_requests > 0)
@@ -259,6 +259,41 @@ sys_getdiskstats(void)
   struct proc *p = myproc();
   if(copyout(p->pagetable, addr, (char*)&ds, sizeof(ds)) < 0)
     return -1;
+  return 0;
+}*/
+
+uint64
+sys_getdiskstats(void)
+{
+  struct proc *p = myproc();
+
+  // 1. Fetch arguments directly from the RISC-V trapframe
+  // a0 holds the 1st argument (int pid)
+  // a1 holds the 2nd argument (uint64 addr)
+  int pid = (int) p->trapframe->a0;
+  uint64 addr = p->trapframe->a1;
+
+  // 2. Validate the PID (Catches the invalid PID tests in PA4_12)
+  if(pid < 0)
+    return -1;
+
+  // Assuming a process should only be able to query its own stats
+  if(pid != p->pid)
+    return -1;
+
+  // 3. Populate your struct
+  struct diskstats ds;
+  ds.reads         = dstats.reads;
+  ds.writes        = dstats.writes;
+  ds.total_latency = dstats.total_latency;
+  ds.num_requests  = dstats.num_requests;
+  ds.avg_latency   = (dstats.num_requests > 0) 
+                     ? dstats.total_latency / dstats.num_requests : 0;
+
+  // 4. Copy the struct back to user space using the 'addr' we pulled from a1
+  if(copyout(p->pagetable, addr, (char*)&ds, sizeof(ds)) < 0)
+    return -1;
+
   return 0;
 }
 

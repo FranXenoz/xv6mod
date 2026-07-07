@@ -27,7 +27,7 @@
 4. **RAID layer** — RAID 0 / RAID 1 / RAID 5 mapping of logical swap slots
 5. **Modified swap layer** — `swap_write/read` now go through RAID → disk scheduler
 6. **New system calls** — `setdisksched`, `setraidmode`, `getdiskstats`
-7. **Global disk statistics** — `disk_reads`, `disk_writes`, `avg_disk_latency`
+7. **Global disk statistics** — `reads`, `writes`, `avg_disk_latency`
 8. **Priority-aware scheduling** — attach `p->level` to disk requests; SSTF breaks ties by priority
 9. **Test programs** — validate each subsystem
 10. **README + experimental analysis**
@@ -135,8 +135,8 @@ extern int  disk_sched_policy;                        // FCFS or SSTF
 
 // Disk statistics
 struct disk_stats {
-    int    disk_reads;
-    int    disk_writes;
+    int    reads;
+    int    writes;
     uint64 total_latency;
     int    num_requests;
 };
@@ -197,10 +197,10 @@ Execute selected request:
 
     if req.is_write:
         memmove(sim_disk[req.disk_id][req.block_id], req.buf, PGSIZE)
-        dstats.disk_writes++
+        dstats.writes++
     else:
         memmove(req.buf, sim_disk[req.disk_id][req.block_id], PGSIZE)
-        dstats.disk_reads++
+        dstats.reads++
 
     dstats.total_latency += latency
     dstats.num_requests++
@@ -247,6 +247,12 @@ void raid_read(int logical_slot, char *buf, int proc_level);
 int  raid_set_mode(int mode);
 
 extern int current_raid_mode;
+
+// RAID mode selection works by setting the global `current_raid_mode`
+// through `raid_set_mode(mode)`. That function validates the mode
+// (`RAID_MODE_0`, `RAID_MODE_1`, or `RAID_MODE_5`), updates the
+// global, and returns 0 on success. Userland can change it via the
+// `setraidmode` syscall.
 ```
 
 ### 2b — RAID implementations (`raid.c`)
@@ -415,8 +421,8 @@ In `kernel/syscall.h`, append:
 In `kernel/vm.h` (or create `kernel/disk.h`), add:
 ```c
 struct diskstats {
-    int    disk_reads;
-    int    disk_writes;
+    int    reads;
+    int    writes;
     uint64 total_latency;
     int    num_requests;
     uint64 avg_latency;    // computed: total_latency / num_requests
@@ -443,8 +449,8 @@ uint64 sys_getdiskstats(void) {
     uint64 addr;
     argaddr(0, &addr);
     struct diskstats ds;
-    ds.disk_reads    = dstats.disk_reads;
-    ds.disk_writes   = dstats.disk_writes;
+    ds.reads    = dstats.reads;
+    ds.writes   = dstats.writes;
     ds.total_latency = dstats.total_latency;
     ds.num_requests  = dstats.num_requests;
     ds.avg_latency   = (dstats.num_requests > 0)
@@ -539,7 +545,7 @@ TIE-BREAK: if two entries have equal seek distance,
 
 ### Disk stats already handled in Block 1
 
-`dstats.disk_reads`, `dstats.disk_writes`, `dstats.total_latency`, `dstats.num_requests` are updated inside `dispatch_one()` on every request.
+`dstats.reads`, `dstats.writes`, `dstats.total_latency`, `dstats.num_requests` are updated inside `dispatch_one()` on every request.
 
 ### Verify PA3 stats still work
 

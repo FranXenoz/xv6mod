@@ -53,11 +53,11 @@ void run_test_with_policy(int policy,const char *policy_name) {
     
     get_stats(&s_after);
     
-    int reads=s_after.disk_reads-s_before.disk_reads;
-    int writes=s_after.disk_writes-s_before.disk_writes;
+    int reads=s_after.reads-s_before.reads;
+    int writes=s_after.writes-s_before.writes;
     int faults=s_after.page_faults-s_before.page_faults;
     
-    printf("  faults=%d disk_reads=%d disk_writes=%d latency=%d\n",
+    printf("  faults=%d reads=%d writes=%d latency=%d\n",
            faults,reads,writes,s_after.avg_disk_latency);
            
     check("data intact after eviction",errs==0);
